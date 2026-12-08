@@ -19,12 +19,18 @@ const PRINTER_PROFILES = {
 
 const env = process.env;
 
-// Reads <prefix>_VID, <prefix>_PID (hex, no 0x prefix, e.g. "1FC9") and <prefix>_LANGUAGE
-// ("tspl" or "escpos"), each of which overrides the model's profile.
+// Reads <prefix>_VID, <prefix>_PID (hex, no 0x prefix, e.g. "1FC9"), <prefix>_LANGUAGE
+// ("tspl" or "escpos") and <prefix>_RIBBON ("true" when an ink ribbon is loaded, TSPL labels
+// only), each of which overrides the model's profile.
 function resolvePrinter(prefix, model) {
     const profile = PRINTER_PROFILES[model];
+    const ribbon = (env[`${prefix}_RIBBON`] || '').trim().toLowerCase();
+    if (ribbon && ribbon !== 'true' && ribbon !== 'false') {
+        throw new Error(`${prefix}_RIBBON must be true or false (got "${env[`${prefix}_RIBBON`]}")`);
+    }
     return {
         ...profile,
+        ...(ribbon && { ribbon: ribbon === 'true' }),
         model,
         envPrefix: prefix,
         vid: env[`${prefix}_VID`] ? parseInt(env[`${prefix}_VID`], 16) : profile.vid,

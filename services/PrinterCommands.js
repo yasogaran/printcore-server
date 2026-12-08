@@ -35,8 +35,8 @@ class PrinterCommands {
 
     // TSPL commands to print one die-cut label image `copies` times. `printer` is the barcode
     // printer's config:
-    //   ribbon: false  sends SET RIBBON OFF, so a printer left in thermal-transfer mode
-    //                  doesn't stop with a ribbon error
+    //   ribbon         true sends SET RIBBON ON (ink ribbon loaded), false SET RIBBON OFF
+    //                  (heat-sensitive labels); unset leaves the printer's own setting
     //   gapMm          gap between labels (default 2)
     //   density        print darkness 0-15 (default: the printer's own setting)
     //   offsetXMm/Y    moves the print origin right/down to correct alignment
@@ -47,7 +47,7 @@ class PrinterCommands {
         const setup = [
             `SIZE ${widthMm} mm,${heightMm} mm`,
             `GAP ${gapMm} mm,0 mm`,
-            ribbon === false && 'SET RIBBON OFF',
+            typeof ribbon === 'boolean' && `SET RIBBON ${ribbon ? 'ON' : 'OFF'}`,
             density !== undefined && `DENSITY ${density}`,
             (offsetXMm || offsetYMm) && `REFERENCE ${toDots(offsetXMm)},${toDots(offsetYMm)}`,
             'CLS',

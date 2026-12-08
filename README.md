@@ -64,7 +64,7 @@ INVOICE_PRINTER_MODEL=xp-80t
 
 **XP-TT426B USB ID.** No ID needs to be configured: the server looks for a USB printer from the vendor IDs Xprinter label printers use (`2D37`, `2D84`, `1FC9`) and logs the one it finds. If it can't pick exactly one, the log lists the USB printers it sees; set `BARCODE_PRINTER_VID` and `BARCODE_PRINTER_PID` to the ID Zadig shows for your printer.
 
-**Label setup.** The XP-TT426B is run in direct thermal mode (no ribbon). Run the printer's gap calibration (see its manual) after loading a new label roll. If the print is off-centre or too light, adjust:
+**Label setup.** By default the XP-TT426B is run in direct thermal mode (no ribbon, heat-sensitive labels). If an ink ribbon is loaded, add `BARCODE_PRINTER_RIBBON=true` (`PRINTER_RIBBON=true` in a single-printer setup). The ribbon must wind onto the empty take-up core inside the printer; if it comes out with the labels, load it again. Run the printer's gap calibration (see its manual) after loading a new label roll. If the print is off-centre or too light, adjust:
 
 | Property | Meaning | Default |
 | --- | --- | --- |
