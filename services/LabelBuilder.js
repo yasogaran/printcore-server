@@ -3,7 +3,7 @@ const bwipjs = require('bwip-js');
 const path = require('path');
 const fs = require('fs');
 const config = require('../config');
-const PrinterCommands = require('./PrinterCommands');
+const { parseLayout, buildRows } = require('./LabelRows');
 
 // ===== CUSTOMIZABLE FONT CONFIGURATION =====
 const FONT_CONFIG = {
@@ -14,8 +14,8 @@ const FONT_CONFIG = {
 class LabelBuilder {
     constructor(data) {
         this.data = data;
-        this.commandBuffer = [];
         this.dotsPerMm = 8;
+        this.layout = parseLayout(data, this.parseSize(data.size).w);
 
         // Ensure debug directory exists
         if (!fs.existsSync(config.paths.debug)) {
@@ -51,36 +51,19 @@ class LabelBuilder {
         // 3. Render label image
         const imageData = await this.renderLabelImage(widthDots, heightDots, isTitleSticker);
 
-        // 4. Save debug image
-        await this.saveDebugImage(imageData.canvas, w, h, isTitleSticker);
+        // 4. Lay the sticker out in rows, save a debug image and build the print commands
+        const buffer = await buildRows({
+            sticker: imageData,
+            heightMm: h,
+            layout: this.layout,
+            toBitmap: image => this.convertToMonochrome(image),
+            savePreview: canvas => this.saveDebugImage(canvas, w, h, isTitleSticker),
+        });
 
-        // 5. Convert to monochrome bitmap
-        console.log('🔄 Converting to monochrome bitmap...');
-        const bitmap = this.convertToMonochrome(imageData);
+        const { columns, copies } = this.layout;
+        console.log(`✅ Label ready: ${copies} x ${w}x${h}mm sticker(s), ${columns} per row`);
 
-        // 6. Build print commands (protocol depends on printer model)
-        if (config.printer.language === 'escpos') {
-            console.log(`✅ Label ready: ${widthDots}x${heightDots} dots (ESC/POS)`);
-            return PrinterCommands.escposBitmap(bitmap);
-        }
-
-        this.addCmd(`SIZE ${w} mm,${h} mm`);
-        this.addCmd('GAP 2 mm,0 mm');
-        this.addCmd('CLS');
-        this.addCmd('DIRECTION 1');
-
-        // 7. Add bitmap
-        const header = `BITMAP 0,0,${bitmap.widthBytes},${bitmap.heightDots},0,`;
-        this.commandBuffer.push(Buffer.from(header));
-        this.commandBuffer.push(bitmap.data);
-        this.commandBuffer.push(Buffer.from('\r\n'));
-
-        // 8. Print
-        this.addCmd('PRINT 1,1');
-
-        console.log(`✅ Label ready: ${widthDots}x${heightDots} dots (${w}x${h}mm)`);
-
-        return Buffer.concat(this.commandBuffer);
+        return buffer;
     }
 
     async renderLabelImage(width, height, isTitleSticker) {
@@ -275,6 +258,7 @@ class LabelBuilder {
 
             fs.writeFileSync(filepath, canvas.toBuffer('image/png'));
             console.log(`📸 Debug image saved: ${filename}`);
+            this.debugFilename = filename;
         } catch (e) {
             console.error('Failed to save debug image:', e.message);
         }
@@ -334,11 +318,6 @@ class LabelBuilder {
     parseSize(sizeStr) {
         const [w, h] = sizeStr.toLowerCase().split('x').map(Number);
         return { w: w || 50, h: h || 30 };
-    }
-
-    addCmd(cmd) {
-        if (!cmd.endsWith('\n')) cmd += '\r\n';
-        this.commandBuffer.push(Buffer.from(cmd, 'utf-8'));
     }
 }
 

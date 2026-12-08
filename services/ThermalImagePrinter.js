@@ -58,7 +58,7 @@ class ThermalImagePrinter {
         const bitmap = this.convertToMonochrome(imageData);
 
         // 8. Build print commands (protocol depends on printer model)
-        if (config.printer.language === 'escpos') {
+        if (config.printers.invoice.language === 'escpos') {
             console.log(`✅ Thermal image ready for printing (ESC/POS)`);
             return PrinterCommands.escposBitmap(bitmap);
         }

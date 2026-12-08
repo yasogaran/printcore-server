@@ -73,7 +73,7 @@ class ReceiptBuilder {
         const bitmap = this.convertToMonochrome(imageData);
 
         // 4. Build print commands (protocol depends on printer model)
-        if (config.printer.language === 'escpos') {
+        if (config.printers.invoice.language === 'escpos') {
             console.log(`✅ Receipt ready: ${bitmap.widthDots}x${bitmap.heightDots} dots (ESC/POS)`);
             return PrinterCommands.escposBitmap(bitmap);
         }

@@ -1,5 +1,5 @@
 // Converts a monochrome bitmap (as produced by each builder's convertToMonochrome)
-// into raw printer command bytes. TSPL is used by the XP-380; ESC/POS by the XP-80T.
+// into raw printer command bytes. TSPL is used by the XP-380 and XP-TT426B; ESC/POS by the XP-80T.
 //
 // Bitmap bit convention from convertToMonochrome: bit=1 means WHITE pixel, bit=0 means
 // BLACK/print. ESC/POS's GS v 0 raster command expects the opposite (bit=1 = print),
@@ -30,6 +30,35 @@ class PrinterCommands {
             // isn't reliably supported by cheaper POS-80 clones and can cause them to
             // feed far more paper than expected before cutting.
             Buffer.from([0x1d, 0x56, 0x01]),
+        ]);
+    }
+
+    // TSPL commands to print one die-cut label image `copies` times. `printer` is the barcode
+    // printer's config:
+    //   ribbon: false  sends SET RIBBON OFF, so a printer left in thermal-transfer mode
+    //                  doesn't stop with a ribbon error
+    //   gapMm          gap between labels (default 2)
+    //   density        print darkness 0-15 (default: the printer's own setting)
+    //   offsetXMm/Y    moves the print origin right/down to correct alignment
+    static tsplLabel(bitmap, widthMm, heightMm, printer = {}, copies = 1) {
+        const { ribbon, gapMm = 2, density, offsetXMm = 0, offsetYMm = 0 } = printer;
+        const toDots = mm => Math.round(mm * 8);
+
+        const setup = [
+            `SIZE ${widthMm} mm,${heightMm} mm`,
+            `GAP ${gapMm} mm,0 mm`,
+            ribbon === false && 'SET RIBBON OFF',
+            density !== undefined && `DENSITY ${density}`,
+            (offsetXMm || offsetYMm) && `REFERENCE ${toDots(offsetXMm)},${toDots(offsetYMm)}`,
+            'CLS',
+            'DIRECTION 1',
+        ].filter(Boolean);
+
+        return Buffer.concat([
+            Buffer.from(setup.map(cmd => `${cmd}\r\n`).join('')),
+            Buffer.from(`BITMAP 0,0,${bitmap.widthBytes},${bitmap.heightDots},0,`),
+            bitmap.data,
+            Buffer.from(`\r\nPRINT 1,${copies}\r\n`),
         ]);
     }
 

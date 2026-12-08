@@ -21,6 +21,10 @@ This endpoint accepts a base64-encoded image along with label dimensions and pri
 | `image` | string | Yes | Base64-encoded image string. Can include data URL prefix (e.g., `data:image/png;base64,`) or just the base64 string. Supported formats: PNG, JPEG, GIF, BMP |
 | `width` | number | Yes | Label width in millimeters (mm) |
 | `height` | number | Yes | Label height in millimeters (mm) |
+| `columns` | number | No | Stickers across one row of the roll, 1 to 10. Default `1`. |
+| `columnGap` | number | No | Gap in mm between the stickers in a row. Default `2`. |
+| `copies` | number | No | **Total** number of stickers to print, 1 to 500. Default `1`. |
+| `color` | string | No | `"black_white"` for crisp barcodes and text; the default dithers greys. |
 
 ### Example Request
 
@@ -41,6 +45,25 @@ Or without the data URL prefix:
   "height": 30
 }
 ```
+
+### Two stickers per row
+
+For a roll with two 50x25 mm stickers side by side, 2 mm apart:
+
+```json
+{
+  "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUA...",
+  "width": 50,
+  "height": 25,
+  "columns": 2,
+  "copies": 5
+}
+```
+
+- `image`, `width` and `height` describe **one** sticker. The server places it in each column.
+- This prints three rows: two full rows, then a row with only the left sticker.
+- `copies` counts stickers, not rows, so send one request instead of one per sticker.
+- A row's width is `columns × width + (columns − 1) × columnGap` (here 102 mm). A row wider than the printer is rejected with `400`; the XP-TT426B prints up to 104 mm.
 
 ## Response
 

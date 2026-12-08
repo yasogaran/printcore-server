@@ -2,7 +2,7 @@ const { createCanvas, loadImage } = require('canvas');
 const path = require('path');
 const fs = require('fs');
 const config = require('../config');
-const PrinterCommands = require('./PrinterCommands');
+const { parseLayout, buildRows } = require('./LabelRows');
 
 /**
  * LabelImagePrinter - Service for printing base64-encoded images on labels
@@ -11,8 +11,8 @@ const PrinterCommands = require('./PrinterCommands');
 class LabelImagePrinter {
     constructor(data) {
         this.data = data;
-        this.commandBuffer = [];
         this.dotsPerMm = 8; // Thermal printer resolution
+        this.layout = parseLayout(data, parseFloat(data.width));
 
         // Ensure debug directory exists
         if (!fs.existsSync(config.paths.debug)) {
@@ -53,36 +53,18 @@ class LabelImagePrinter {
         // 5. Render image on label canvas
         const imageData = await this.renderLabelImage(img, labelWidthDots, labelHeightDots, scaledDims);
 
-        // 6. Save debug image
-        await this.saveDebugImage(imageData.canvas, labelWidthMm, labelHeightMm);
+        // 6. Lay the sticker out in rows, save a debug image and build the print commands
+        const buffer = await buildRows({
+            sticker: imageData,
+            heightMm: labelHeightMm,
+            layout: this.layout,
+            toBitmap: row => this.convertToMonochrome(row),
+            savePreview: canvas => this.saveDebugImage(canvas, labelWidthMm, labelHeightMm),
+        });
 
-        // 7. Convert to monochrome bitmap
-        console.log('🔄 Converting to monochrome bitmap...');
-        const bitmap = this.convertToMonochrome(imageData);
+        console.log(`✅ Label image ready: ${this.layout.copies} sticker(s), ${this.layout.columns} per row`);
 
-        // 8. Build print commands (protocol depends on printer model)
-        if (config.printer.language === 'escpos') {
-            console.log(`✅ Label image ready for printing (ESC/POS)`);
-            return PrinterCommands.escposBitmap(bitmap);
-        }
-
-        this.addCmd(`SIZE ${labelWidthMm} mm,${labelHeightMm} mm`);
-        this.addCmd('GAP 2 mm,0 mm');
-        this.addCmd('CLS');
-        this.addCmd('DIRECTION 1');
-
-        // 9. Add bitmap
-        const header = `BITMAP 0,0,${bitmap.widthBytes},${bitmap.heightDots},0,`;
-        this.commandBuffer.push(Buffer.from(header));
-        this.commandBuffer.push(bitmap.data);
-        this.commandBuffer.push(Buffer.from('\r\n'));
-
-        // 10. Print
-        this.addCmd('PRINT 1,1');
-
-        console.log(`✅ Label image ready for printing`);
-
-        return Buffer.concat(this.commandBuffer);
+        return buffer;
     }
 
     /**
@@ -255,14 +237,6 @@ class LabelImagePrinter {
             heightDots: height,
             widthBytes: bytesPerRow
         };
-    }
-
-    /**
-     * Add TSPL command to buffer
-     */
-    addCmd(cmd) {
-        if (!cmd.endsWith('\n')) cmd += '\r\n';
-        this.commandBuffer.push(Buffer.from(cmd, 'utf-8'));
     }
 }
 

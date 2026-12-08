@@ -1,6 +1,10 @@
 // usb-adapter.js (Updated Safe Version)
 const usb = require('usb');
 
+// How long a send may take before it is abandoned: 60 s, plus 1 s for every 10 KB. Generous,
+// because some printers only accept data as fast as they print.
+const sendTimeoutMs = bytes => 60000 + Math.ceil(bytes / 10);
+
 class CustomUSB {
     constructor(vid, pid) {
         this.vid = vid;
@@ -57,7 +61,15 @@ class CustomUSB {
             return callback(new Error('Device is not open'));
         }
         
+        // The default is to wait forever, which leaves the request hanging if the printer
+        // stops accepting data (out of paper, cover open, error light).
+        this.endpoint.timeout = sendTimeoutMs(data.length);
         this.endpoint.transfer(data, (err) => {
+            if (err && err.errno === usb.usb.LIBUSB_TRANSFER_TIMED_OUT) {
+                // Part of the job may be sitting in the printer, hence the power cycle
+                err = new Error('Printer stopped accepting data. Check paper, cover and status light, ' +
+                    'then switch the printer off and on before printing again');
+            }
             callback(err);
         });
     }

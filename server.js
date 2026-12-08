@@ -14,10 +14,31 @@ const VirtualPrinter = require('./services/VirtualPrinter');
 
 const app = express();
 app.use(cors());
-app.use(bodyParser.json());
+// Label images carry a whole sticker (or row) as base64; the 100 kb default would reject big ones.
+app.use(bodyParser.json({ limit: '2mb' }));
 
-const printer = new PrinterService();
+// Labels go to the barcode printer, receipts and images to the invoice printer. Unless
+// USE_SEPARATE_PRINTERS=true these are the same printer, so they share one service.
+const { invoice, barcode } = config.printers;
+const sameDevice = !config.separatePrinters
+    || Boolean(invoice.vid && invoice.vid === barcode.vid && invoice.pid === barcode.pid);
+const invoicePrinter = new PrinterService(invoice, { name: sameDevice ? 'Printer' : 'Invoice printer' });
+const barcodePrinter = sameDevice
+    ? invoicePrinter
+    : new PrinterService(barcode, { name: 'Barcode printer', exclude: invoice });
 const virtual = new VirtualPrinter();
+
+const printerStatus = (printerConfig, service) => ({
+    model: printerConfig.model,
+    language: printerConfig.language,
+    connected: service.isConnected,
+    maxWidthMm: printerConfig.maxWidthMm || null // widest row it prints; null = not limited
+});
+
+// In development a request still answers "success" when the printer is offline, so say
+// plainly in the console that nothing was printed, and why.
+const reportNotPrinted = service =>
+    console.warn(`⚠️ NOTHING PRINTED: ${service.name} is not connected (${service.offlineReason()})`);
 
 // --- API DOCUMENTATION AT ROOT ---
 app.get('/', (req, res) => {
@@ -25,10 +46,21 @@ app.get('/', (req, res) => {
         service: "PrintCore Thermal Print Server",
         developed_by:"yasogaran at Hexcore Pvt Ltd",
         version: "2.0.0",
+        separatePrinters: config.separatePrinters,
+        // What callers may rely on. Clients check these before sending `copies` / `columns`: an
+        // older server ignores them silently and would print one sticker for a request of fifty.
+        features: {
+            labelLayout: true,      // columns, columnGap, copies on POST /api/v2/print/label
+            labelImageLayout: true  // columns, columnGap, copies on POST /api/v2/print/label/image
+        },
+        printers: {
+            invoice: printerStatus(invoice, invoicePrinter),
+            barcode: printerStatus(barcode, barcodePrinter)
+        },
         endpoints: {
             "POST /api/v2/print/receipt": "Send structured receipt object. Set settings.template to 'boxed-template' for the boxed invoice layout (MRP/Selling/Qty boxes, item discounts, loyalty points), print_barcode: true to append an invoice code barcode, and kick_drawer: true to pulse the cash drawer on the printer's RJ11 port (ESC/POS printers only). See docs/receipt-printing.md",
-            "POST /api/v2/print/label": "Send structured label object",
-            "POST /api/v2/print/label/image": "Print base64-encoded image on label",
+            "POST /api/v2/print/label": "Send structured label object. Optional: columns (stickers across one row), columnGap (mm), copies (total stickers). See docs/label-printing.md",
+            "POST /api/v2/print/label/image": "Print base64-encoded image on label. Optional: columns, columnGap (mm), copies. See docs/label-image-printing.md",
             "POST /api/v2/print/image": "Print base64-encoded image on thermal paper",
             "POST /api/v2/dataset/upload": "Upload a .csv/.txt dataset file (multipart/form-data: updatedOn, targetPath, fileType, file) and save it to a local target path. See docs/dataset-upload.md"
         }
@@ -49,7 +81,7 @@ app.post('/api/v2/print/receipt', async (req, res) => {
 
         let drawerNote;
         if (data.kick_drawer) {
-            if (config.printer.language === 'escpos') {
+            if (invoice.language === 'escpos') {
                 const kick = PrinterCommands.escposDrawerKick(data.drawerPin, data.drawerOnMs, data.drawerOffMs);
                 buffer = Buffer.concat([buffer, kick]); // one write, drawer opens right after the cut
             } else {
@@ -57,18 +89,20 @@ app.post('/api/v2/print/receipt', async (req, res) => {
             }
         }
 
-        if (printer.isConnected) {
-            await printer.print(buffer);
+        if (!invoicePrinter.isConnected) reportNotPrinted(invoicePrinter);
+
+        if (invoicePrinter.isConnected) {
+            await invoicePrinter.print(buffer);
             return res.json({ status: "success", mode: "hardware", ...(drawerNote && { drawer: drawerNote }) });
         } else if (config.env === 'development') {
             // Generate Virtual Receipt
-            if (data.kick_drawer && config.printer.language === 'escpos') {
+            if (data.kick_drawer && invoice.language === 'escpos') {
                 drawerNote = 'skipped (no hardware connected)';
             }
             const result = await virtual.saveImage(data, 'receipt_v2');
             return res.json({ status: "success", mode: "virtual", file: result.filename, ...(drawerNote && { drawer: drawerNote }) });
         } else {
-            return res.status(503).json({ error: "Printer Offline" });
+            return res.status(503).json({ error: "Printer Offline", printer: "invoice" });
         }
 
     } catch (e) {
@@ -88,18 +122,24 @@ app.post('/api/v2/print/label', async (req, res) => {
         const builder = new LabelBuilder(data);
         const buffer = await builder.build();
 
-        if (printer.isConnected) {
-            await printer.print(buffer);
+        if (!barcodePrinter.isConnected) reportNotPrinted(barcodePrinter);
+
+        if (barcodePrinter.isConnected) {
+            await barcodePrinter.print(buffer);
             return res.json({ status: "success", mode: "hardware" });
         } else if (config.env === 'development') {
             // === FIX IS HERE: Call saveImage instead of just returning JSON ===
-            const result = await virtual.saveImage(data, 'label');
-            return res.json({ status: "success", mode: "virtual", file: result.filename });
+            // The virtual printer only mocks a single sticker; for several, show the real render.
+            const { columns, copies } = builder.layout;
+            const file = columns > 1 || copies > 1
+                ? builder.debugFilename
+                : (await virtual.saveImage(data, 'label')).filename;
+            return res.json({ status: "success", mode: "virtual", file });
         } else {
-            return res.status(503).json({ error: "Printer Offline" });
+            return res.status(503).json({ error: "Printer Offline", printer: "barcode" });
         }
     } catch (e) {
-        res.status(500).json({ error: e.message });
+        res.status(e.status || 500).json({ error: e.message });
     }
 });
 
@@ -116,19 +156,20 @@ app.post('/api/v2/print/label/image', async (req, res) => {
         const builder = new LabelImagePrinter(data);
         const buffer = await builder.build();
 
-        if (printer.isConnected) {
-            await printer.print(buffer);
+        if (!barcodePrinter.isConnected) reportNotPrinted(barcodePrinter);
+
+        if (barcodePrinter.isConnected) {
+            await barcodePrinter.print(buffer);
             return res.json({ status: "success", mode: "hardware" });
         } else if (config.env === 'development') {
-            // In development, save debug image
-            const result = await virtual.saveImage(data, 'label_image');
-            return res.json({ status: "success", mode: "virtual", file: result.filename });
+            // The builder's debug image is the preview (the whole row when there are columns)
+            return res.json({ status: "success", mode: "virtual", file: builder.debugFilename });
         } else {
-            return res.status(503).json({ error: "Printer Offline" });
+            return res.status(503).json({ error: "Printer Offline", printer: "barcode" });
         }
     } catch (e) {
         console.error(e);
-        res.status(500).json({ error: e.message });
+        res.status(e.status || 500).json({ error: e.message });
     }
 });
 
@@ -145,15 +186,17 @@ app.post('/api/v2/print/image', async (req, res) => {
         const builder = new ThermalImagePrinter(data);
         const buffer = await builder.build();
 
-        if (printer.isConnected) {
-            await printer.print(buffer);
+        if (!invoicePrinter.isConnected) reportNotPrinted(invoicePrinter);
+
+        if (invoicePrinter.isConnected) {
+            await invoicePrinter.print(buffer);
             return res.json({ status: "success", mode: "hardware" });
         } else if (config.env === 'development') {
             // In development, save debug image
             const result = await virtual.saveImage(data, 'thermal_image');
             return res.json({ status: "success", mode: "virtual", file: result.filename });
         } else {
-            return res.status(503).json({ error: "Printer Offline" });
+            return res.status(503).json({ error: "Printer Offline", printer: "invoice" });
         }
     } catch (e) {
         console.error(e);
@@ -167,5 +210,5 @@ app.use('/api/v2/dataset', require('./routes/dataset'));
 // Start
 app.listen(config.port, () => {
     console.log(`🚀 Professional Print Server running on port ${config.port}`);
-    printer.startMonitoring();
+    new Set([invoicePrinter, barcodePrinter]).forEach(service => service.startMonitoring());
 });
