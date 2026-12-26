@@ -1,5 +1,7 @@
 const LogoManager = require('./LogoManager');
 const PrinterCommands = require('./PrinterCommands');
+const LabelBuilder = require('./LabelBuilder');
+const { buildReturnsSection } = require('./ReturnsSection');
 const { createCanvas, loadImage, registerFont } = require('canvas');
 const path = require('path');
 const fs = require('fs');
@@ -119,9 +121,81 @@ class ReceiptBuilder {
         }
     }
 
+    // Canvas height to draw on; the result is cropped to what was actually used.
+    estimateHeight() {
+        const customerHeight = this.getCustomerLines().length * (FONT_CONFIG.metaDetails + 8);
+        return 900 + (this.data.items.length * 80) + customerHeight;
+    }
+
+    // The customer's name, phone and address as printable lines, wrapped to the paper width.
+    getCustomerLines() {
+        const { name, phone, address } = this.data.customer || {};
+        const ctx = createCanvas(1, 1).getContext('2d'); // only used to measure text
+        ctx.font = `${FONT_CONFIG.metaDetails}px ${FONT_CONFIG.fontFamily}`;
+        const maxWidth = this.widthDots - 40;
+
+        return [
+            name && `Customer: ${name}`,
+            phone && `Phone: ${phone}`,
+            address && `Address: ${address}`,
+        ]
+            .filter(Boolean)
+            // No line limit: wrapText drops whatever doesn't fit within one.
+            .flatMap(text => LabelBuilder.prototype.wrapText(ctx, text.replace(/\s+/g, ' '), maxWidth, Infinity));
+    }
+
+    // Draws one centered line at y and returns the y of the next line.
+    drawCenteredText(ctx, y, text, fontSize, isBold = false) {
+        ctx.font = `${isBold ? 'bold' : ''} ${fontSize}px ${FONT_CONFIG.fontFamily}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(text, this.widthDots / 2, y);
+        return y + fontSize + 8;
+    }
+
+    // Logo and store details. Returns the y where the next section starts.
+    async drawHeader(ctx, y) {
+        const { store } = this.data;
+
+        if (store && store.logo) {
+            try {
+                let img;
+                if (this.imageCache.has(store.logo)) {
+                    img = this.imageCache.get(store.logo);
+                } else {
+                    img = await loadImage(store.logo);
+                    this.imageCache.set(store.logo, img);
+                }
+                const aspectRatio = img.width / img.height;
+                const drawHeight = 100;
+                const drawWidth = drawHeight * aspectRatio;
+                const xPos = (this.widthDots - drawWidth) / 2;
+                ctx.drawImage(img, xPos, y, drawWidth, drawHeight);
+                y += drawHeight + 20;
+            } catch (e) {
+                console.log("Logo load failed (skipping)");
+            }
+        }
+
+        y = this.drawCenteredText(ctx, y, store.name.toUpperCase(), FONT_CONFIG.storeName, true);
+        y += 5;
+        y = this.drawCenteredText(ctx, y, store.address, FONT_CONFIG.address);
+        if (store.phones) y = this.drawCenteredText(ctx, y, `Tel: ${store.phones.join(', ')}`, FONT_CONFIG.address);
+        if (store.email) y = this.drawCenteredText(ctx, y, `Email: ${store.email}`, FONT_CONFIG.address);
+
+        return y;
+    }
+
+    // Closing message, above the "Powered by" line. Returns the next y.
+    async drawFooter(ctx, y) {
+        y += 10;
+        y = this.drawCenteredText(ctx, y, "THANK YOU!", FONT_CONFIG.footer, true);
+        return this.drawCenteredText(ctx, y, "Please Visit Again", FONT_CONFIG.footerSmall);
+    }
+
     async renderReceiptImage() {
         const width = this.widthDots;
-        const estimatedHeight = 900 + (this.data.items.length * 80);
+        const returns = buildReturnsSection(this.data.returns, { width, fontFamily: FONT_CONFIG.fontFamily });
+        const estimatedHeight = this.estimateHeight() + (returns?.height || 0);
         const canvas = createCanvas(width, estimatedHeight);
         const ctx = canvas.getContext('2d');
         const margin = 20;
@@ -136,18 +210,25 @@ class ReceiptBuilder {
 
         // Helper Functions
         const drawCentered = (text, fontSize, isBold = false) => {
-            ctx.font = `${isBold ? 'bold' : ''} ${fontSize}px ${FONT_CONFIG.fontFamily}`;
-            ctx.textAlign = 'center';
-            ctx.fillText(text, centerX, y);
-            y += fontSize + 8;
+            y = this.drawCenteredText(ctx, y, text, fontSize, isBold);
         };
 
-        const drawLeftRight = (left, right, fontSize, isBold = false) => {
+        // RobotoMono.ttf has no bold weight, so isBold alone prints as regular text.
+        // `heavy` also outlines the letters, which makes them visibly bold.
+        const drawLeftRight = (left, right, fontSize, isBold = false, heavy = false) => {
             ctx.font = `${isBold ? 'bold' : ''} ${fontSize}px ${FONT_CONFIG.fontFamily}`;
+            const draw = (text, x) => {
+                ctx.fillText(text, x, y);
+                if (heavy) {
+                    ctx.lineWidth = 1.5;
+                    ctx.strokeText(text, x, y);
+                    ctx.lineWidth = 1;
+                }
+            };
             ctx.textAlign = 'left';
-            ctx.fillText(left, margin, y);
+            draw(left, margin);
             ctx.textAlign = 'right';
-            ctx.fillText(right, width - margin, y);
+            draw(right, width - margin);
             y += fontSize + 8;
         };
 
@@ -162,34 +243,9 @@ class ReceiptBuilder {
             y += 20;
         };
 
-        // --- DRAW LOGO ---
-        if (this.data.store && this.data.store.logo) {
-            try {
-                let img;
-                if (this.imageCache.has(this.data.store.logo)) {
-                    img = this.imageCache.get(this.data.store.logo);
-                } else {
-                    img = await loadImage(this.data.store.logo);
-                    this.imageCache.set(this.data.store.logo, img);
-                }
-                const aspectRatio = img.width / img.height;
-                const drawHeight = 100;
-                const drawWidth = drawHeight * aspectRatio;
-                const xPos = (width - drawWidth) / 2;
-                ctx.drawImage(img, xPos, y, drawWidth, drawHeight);
-                y += drawHeight + 20;
-            } catch (e) {
-                console.log("Logo load failed (skipping)");
-            }
-        }
+        y = await this.drawHeader(ctx, y);
 
         // Receipt Content
-        drawCentered(this.data.store.name.toUpperCase(), FONT_CONFIG.storeName, true);
-        y += 5;
-        drawCentered(this.data.store.address, FONT_CONFIG.address);
-        if (this.data.store.phones) drawCentered(`Tel: ${this.data.store.phones.join(', ')}`, FONT_CONFIG.address);
-        if (this.data.store.email) drawCentered(`Email: ${this.data.store.email}`, FONT_CONFIG.address);
-
         y += 10;
         drawCentered("RECEIPT", FONT_CONFIG.receiptHeader, true);
         drawDashedLine();
@@ -199,6 +255,7 @@ class ReceiptBuilder {
         drawLeftRight(`Date: ${this.data.meta.date}`, '', FONT_CONFIG.metaDetails);
         y -= FONT_CONFIG.metaDetails + 8; // Reset y
         drawLeftRight('', `Cashier: ${this.data.meta.cashier}`, FONT_CONFIG.metaDetails);
+        this.getCustomerLines().forEach(line => drawLeftRight(line, '', FONT_CONFIG.metaDetails));
         drawDashedLine();
 
         drawLeftRight("ITEM", "TOTAL", FONT_CONFIG.itemHeader, true);
@@ -232,7 +289,7 @@ class ReceiptBuilder {
             drawLeftRight("Discount:", `- ${Number(summary.discount).toFixed(2)}`, FONT_CONFIG.subtotal);
         }
         y += 10;
-        drawLeftRight("TOTAL:", `${Number(summary.total).toFixed(2)}`, FONT_CONFIG.total, true);
+        drawLeftRight("TOTAL:", `${Number(summary.total).toFixed(2)}`, FONT_CONFIG.total, true, true);
         drawDashedLine();
 
         drawCentered("PAYMENT DETAILS", FONT_CONFIG.paymentHeader, true);
@@ -240,14 +297,16 @@ class ReceiptBuilder {
         if (summary.paidAmount > 0) drawLeftRight("Cash:", `${Number(summary.paidAmount).toFixed(2)}`, FONT_CONFIG.paymentDetails);
         if (summary.balance > 0) drawLeftRight("Balance Due:", `${Number(summary.balance).toFixed(2)}`, FONT_CONFIG.paymentDetails);
 
-        y += 20;
-        drawLeftRight("Status:", status ? status.toUpperCase() : "PAID", FONT_CONFIG.status, true);
-        y += 10;
+        // With returns, their status badge takes the place of this row
+        if (!returns?.replacesStatus) {
+            y += 20;
+            drawLeftRight("Status:", status ? status.toUpperCase() : "PAID", FONT_CONFIG.status, true);
+            y += 10;
+        }
         drawDashedLine();
+        if (returns) y = returns.draw(ctx, y);
 
-        y += 10;
-        drawCentered("THANK YOU!", FONT_CONFIG.footer, true);
-        drawCentered("Please Visit Again", FONT_CONFIG.footerSmall);
+        y = await this.drawFooter(ctx, y);
         y += 20;
         ctx.font = `italic ${FONT_CONFIG.footerTiny}px ${FONT_CONFIG.fontFamily}`;
         ctx.textAlign = 'center';

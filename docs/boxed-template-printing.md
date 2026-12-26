@@ -12,7 +12,7 @@ It reuses the same `store` and `meta` fields as the [default receipt layout](rec
 **Method:** `POST`  
 **Content-Type:** `application/json`
 
-Selected via `settings.template: "boxed-template"`. Any other value (or omitted) uses the [default plain layout](receipt-printing.md).
+Selected via `settings.template: "boxed-template"`. See also the [image template](image-template-printing.md). If `template` is omitted or unrecognised, the [default plain layout](receipt-printing.md) is used.
 
 ## Full Payload Example
 
@@ -110,6 +110,10 @@ An additional invoice-level discount applied on top of the per-item discounts. P
 | Field           | Type    | Description                                                                                                                                              |
 | --------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `print_barcode` | Boolean | When `true`, a Code128 barcode encoding `meta.id` is printed as a new section at the very end of the invoice, below the footer. Omit or set `false` to skip it. |
+
+### `returns` (Optional, top-level)
+
+Returned items print after the Payment Details, before the loyalty points box, footer and barcode. See [Returns](receipt-printing.md#returns-returns-optional).
 
 ## Cash Drawer Kick (`kick_drawer`)
 

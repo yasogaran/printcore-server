@@ -3,8 +3,8 @@ const express = require('express');
 const cors = require('cors');
 const bodyParser = require('body-parser');
 const config = require('./config');
-const ReceiptBuilder = require('./services/ReceiptBuilder');
-const BoxedReceiptBuilder = require('./services/BoxedReceiptBuilder');
+const getReceiptBuilder = require('./services/receiptTemplates');
+const { validateReturns } = require('./services/ReturnsSection');
 const LabelBuilder = require('./services/LabelBuilder');
 const LabelImagePrinter = require('./services/LabelImagePrinter');
 const ThermalImagePrinter = require('./services/ThermalImagePrinter');
@@ -51,14 +51,16 @@ app.get('/', (req, res) => {
         // older server ignores them silently and would print one sticker for a request of fifty.
         features: {
             labelLayout: true,      // columns, columnGap, copies on POST /api/v2/print/label
-            labelImageLayout: true  // columns, columnGap, copies on POST /api/v2/print/label/image
+            labelImageLayout: true, // columns, columnGap, copies on POST /api/v2/print/label/image
+            receiptImageTemplate: true, // settings.template 'image-template' on POST /api/v2/print/receipt
+            receiptReturns: true // optional `returns` on POST /api/v2/print/receipt, all templates
         },
         printers: {
             invoice: printerStatus(invoice, invoicePrinter),
             barcode: printerStatus(barcode, barcodePrinter)
         },
         endpoints: {
-            "POST /api/v2/print/receipt": "Send structured receipt object. Set settings.template to 'boxed-template' for the boxed invoice layout (MRP/Selling/Qty boxes, item discounts, loyalty points), print_barcode: true to append an invoice code barcode, and kick_drawer: true to pulse the cash drawer on the printer's RJ11 port (ESC/POS printers only). See docs/receipt-printing.md",
+            "POST /api/v2/print/receipt": "Send structured receipt object. Set settings.template to 'boxed-template' for the boxed invoice layout (MRP/Selling/Qty boxes, item discounts, loyalty points), or to 'image-template' to print store.headerImage and store.footerImage around the plain layout (docs/image-template-printing.md). Set print_barcode: true to append an invoice code barcode (boxed template only), and kick_drawer: true to pulse the cash drawer on the printer's RJ11 port (ESC/POS printers only). Optional returns prints returned items and a net summary after the payment details (all templates). See docs/receipt-printing.md",
             "POST /api/v2/print/label": "Send structured label object. Optional: columns (stickers across one row), columnGap (mm), copies (total stickers). See docs/label-printing.md",
             "POST /api/v2/print/label/image": "Print base64-encoded image on label. Optional: columns, columnGap (mm), copies. See docs/label-image-printing.md",
             "POST /api/v2/print/image": "Print base64-encoded image on thermal paper",
@@ -74,8 +76,10 @@ app.post('/api/v2/print/receipt', async (req, res) => {
         if (!data.store || !data.items || !data.financials) {
             return res.status(400).json({ error: "Missing required invoice fields" });
         }
+        const returnsError = validateReturns(data.returns);
+        if (returnsError) return res.status(400).json({ error: returnsError });
 
-        const Builder = data.settings?.template === 'boxed-template' ? BoxedReceiptBuilder : ReceiptBuilder;
+        const Builder = getReceiptBuilder(data.settings?.template);
         const builder = new Builder(data);
         let buffer = await builder.build();
 

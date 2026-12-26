@@ -2,8 +2,7 @@ const { createCanvas } = require('canvas');
 const fs = require('fs');
 const path = require('path');
 const config = require('../config');
-const ReceiptBuilder = require('./ReceiptBuilder');
-const BoxedReceiptBuilder = require('./BoxedReceiptBuilder');
+const getReceiptBuilder = require('./receiptTemplates');
 
 class VirtualPrinter {
     constructor() {
@@ -155,7 +154,7 @@ class VirtualPrinter {
     // ==========================================
     async generateReceiptImage(data, type) {
         try {
-            const Builder = data.settings?.template === 'boxed-template' ? BoxedReceiptBuilder : ReceiptBuilder;
+            const Builder = getReceiptBuilder(data.settings?.template);
             const builder = new Builder(data);
             const { canvas } = await builder.renderReceiptImage();
 

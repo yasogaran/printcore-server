@@ -71,7 +71,7 @@ The request body requires three main objects: `store`, `items` (array), and `fin
 | Field        | Type   | Description                                                                                                                                                            |
 | ------------ | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `paperWidth` | Number | Width of the paper in mm. Defaults to `80`.                                                                                                                           |
-| `template`   | String | Which layout to render. `"boxed-template"` selects the boxed invoice layout described below. Any other value (or omitted) uses the default plain layout shown above. |
+| `template`   | String | Which layout to render. `"boxed-template"` selects the boxed invoice layout described below, and `"image-template"` the [image header and footer layout](image-template-printing.md). Any other value (or omitted) uses the default plain layout shown above. |
 
 ### 2. `store` (Required)
 
@@ -111,6 +111,83 @@ An array of objects representing the purchased items.
 | `summary.paidAmount` | Number | Amount given by the customer.                                |
 | `summary.balance`    | Number | Change due to the customer.                                  |
 | `status`             | String | Payment status (e.g., "PAID", "CREDIT"). Defaults to "PAID". |
+
+### 6. `customer` (Optional)
+
+Printed under the Date and Cashier row. Each field is optional, and only the ones you send are printed. Long text wraps onto as many lines as it needs.
+
+| Field     | Type   | Description                       |
+| --------- | ------ | --------------------------------- |
+| `name`    | String | Printed as "Customer: {name}".    |
+| `phone`   | String | Printed as "Phone: {phone}".      |
+| `address` | String | Printed as "Address: {address}".  |
+
+```json
+"customer": {
+  "name": "Jane Silva",
+  "phone": "077-1234567",
+  "address": "45 Lake Road, Peradeniya, Kandy"
+}
+```
+
+## Returns (`returns`, optional)
+
+Prints the items returned after the sale. Works with all three templates. Without `returns`, or with an empty `entries` array, the receipt is unchanged.
+
+To check that a server supports it, call `GET /` and look for `features.receiptReturns: true`. An older server ignores `returns` and prints the receipt without it, with no error.
+
+The section follows the payment details: a black RETURNS bar, one block per return, the total returned, a net summary and a status badge.
+
+**The server does not calculate any return amount.** Send every figure you want printed, already adjusted for discounts. A field that is not sent leaves its line out; `0` is printed.
+
+```json
+"returns": {
+  "entries": [
+    {
+      "id": "RET-20261216-0001",
+      "date": "16/12/2026 11:20 AM",
+      "reason": "Milk expired",
+      "items": [
+        { "title": "Samba Rice 5kg", "qty": 1, "soldQty": 2, "amount": 1421.00 },
+        { "title": "Fresh Milk 1L", "qty": 2, "soldQty": 6, "amount": 607.60 }
+      ],
+      "total": 2028.60,
+      "refund": { "method": "Cash", "amount": 2028.60 }
+    }
+  ],
+  "totalReturned": 2028.60,
+  "summary": {
+    "invoiceTotal": 7350.00,
+    "totalReturned": 2028.60,
+    "netTotal": 5321.40,
+    "paid": 7350.00,
+    "refunded": 2028.60,
+    "netPaid": 5321.40,
+    "balanceDue": 0
+  },
+  "status": "PART RETURNED",
+  "note": "Net amount fully paid"
+}
+```
+
+Send amounts as positive numbers. The server puts the `-` on returned and refunded amounts.
+
+| Field | Description |
+| ----- | ----------- |
+| `entries[]` | One block per return. |
+| `entries[].id`, `.date`, `.reason` | Optional return number, date and reason. |
+| `entries[].items[]` | Required, at least one. |
+| `items[].title`, `.qty` | Required. `qty` is the quantity returned, printed as sent (`"0.500"` stays `0.500`). |
+| `items[].soldQty` | Optional. Prints "1 of 2 returned"; without it, "1 returned". |
+| `items[].amount` | Optional refund value of this line. |
+| `entries[].total` | Optional "Return Total". |
+| `entries[].refund` | Optional `{ method, amount }`, printed as "Refunded by {method}". |
+| `totalReturned` | Optional "TOTAL RETURNED" line under the blocks. |
+| `summary` | Optional NET SUMMARY lines: `invoiceTotal`, `totalReturned`, `netTotal`, `paid`, `refunded`, `netPaid`, `balanceDue`. |
+| `status` | Optional badge text. When sent, the badge replaces the "Status:" row (`financials.status` is not printed). |
+| `note` | Optional second line in the badge. Printed only with `status`. |
+
+A `returns` that cannot be printed (`entries` not an array, an item without `title` or `qty`, an amount that is not a number) is rejected with `400` and nothing prints.
 
 ## Technical Limitations & Notes
 

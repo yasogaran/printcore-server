@@ -1,6 +1,7 @@
 const ReceiptBuilder = require('./ReceiptBuilder');
 const { createCanvas, loadImage } = require('canvas');
 const bwipjs = require('bwip-js');
+const { buildReturnsSection } = require('./ReturnsSection');
 
 // ===== FONT SIZES SPECIFIC TO THE BOXED LAYOUT =====
 const BOX_FONT_CONFIG = {
@@ -20,7 +21,10 @@ const BOX_FONT_CONFIG = {
 class BoxedReceiptBuilder extends ReceiptBuilder {
     async renderReceiptImage() {
         const width = this.widthDots;
-        const estimatedHeight = 1300 + (this.data.items.length * 160) + (this.data.print_barcode ? 220 : 0);
+        const returns = buildReturnsSection(this.data.returns,
+            { width, fontFamily: ReceiptBuilder.FONT_CONFIG.fontFamily });
+        const estimatedHeight = 1300 + (this.data.items.length * 160) + (this.data.print_barcode ? 220 : 0)
+            + (returns?.height || 0);
         const canvas = createCanvas(width, estimatedHeight);
         const ctx = canvas.getContext('2d');
         const margin = 20;
@@ -315,9 +319,13 @@ class BoxedReceiptBuilder extends ReceiptBuilder {
         if (summary.balance > 0) drawLeftRight('Balance Due:', `${Number(summary.balance).toFixed(2)}`, 18);
 
         drawDashedLine();
-        drawLeftRight('Status:', status ? status.toUpperCase() : 'PAID', 20, true);
-        y += 10;
-        drawDashedLine();
+        // With returns, their status badge takes the place of this row
+        if (!returns?.replacesStatus) {
+            drawLeftRight('Status:', status ? status.toUpperCase() : 'PAID', 20, true);
+            y += 10;
+            drawDashedLine();
+        }
+        if (returns) y = returns.draw(ctx, y);
 
         if (this.data.customer && this.data.customer.loyaltyPoints) {
             drawLoyaltyBox(this.data.customer.loyaltyPoints.earned || 0, this.data.customer.loyaltyPoints.total || 0);
